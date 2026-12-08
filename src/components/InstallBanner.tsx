@@ -49,24 +49,24 @@ export function InstallBanner() {
   };
 
   return (
-    <div className="fixed bottom-4 left-1/2 z-50 w-[min(92vw,560px)] -translate-x-1/2 rounded-xl border border-slate-700 bg-slate-900/95 p-3 shadow-xl backdrop-blur">
+    <div className="fixed bottom-20 left-1/2 z-50 w-[min(92vw,560px)] -translate-x-1/2 rounded-2xl border border-white/15 bg-slate-900/95 p-3.5 shadow-2xl shadow-black/50 backdrop-blur-xl sm:bottom-4">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-medium text-slate-100">Instale o CheckFlow</p>
+          <p className="text-sm font-semibold text-slate-100">Instale o CheckFlow</p>
           <p className="text-xs text-slate-400">Acesso rápido e experiência offline no seu dispositivo.</p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={dismiss}
-            className="rounded-md px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+            className="min-h-[40px] rounded-xl px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
           >
             Agora não
           </button>
           <button
             type="button"
             onClick={install}
-            className="rounded-md bg-indigo-900/70 px-3 py-1.5 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-800"
+            className="min-h-[40px] rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:from-indigo-400 hover:to-violet-500"
           >
             Instalar
           </button>

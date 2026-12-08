@@ -1,15 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, WifiOff } from 'lucide-react';
-import { db } from '../lib/db';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { subscribeSyncStatus } from '../lib/sync';
+import { WifiOff } from 'lucide-react';
 
 export function OfflineIndicator() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncPendingCount, setSyncPendingCount] = useState(0);
-  
-  const pendingCount = useLiveQuery(() => db.sync_queue.count()) || 0;
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -17,40 +10,21 @@ export function OfflineIndicator() {
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-    const unsubscribeSyncStatus = subscribeSyncStatus((status) => {
-      setIsSyncing(status.isProcessing);
-      setSyncPendingCount(status.pendingCount);
-    });
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
-      unsubscribeSyncStatus();
     };
   }, []);
 
   if (!isOnline) {
     return (
-      <div className="fixed top-0 left-0 right-0 z-50 bg-amber-500 text-white px-4 py-2 flex items-center justify-center text-sm font-medium shadow-md">
-        <WifiOff className="w-4 h-4 mr-2" />
-        <span>Modo Offline</span>
-        {pendingCount > 0 && (
-          <span className="ml-2 bg-white text-amber-600 px-2 py-0.5 rounded-full text-xs font-bold">
-            {pendingCount} pendente{pendingCount !== 1 ? 's' : ''}
-          </span>
-        )}
-      </div>
-    );
-  }
-
-  if (isSyncing && syncPendingCount > 0) {
-    return (
       <div
-        className="fixed top-0 left-0 right-0 z-50 bg-indigo-600 text-white px-4 py-2 flex items-center justify-center text-sm font-medium shadow-md"
-        data-testid="syncing-indicator"
+        role="status"
+        className="sticky top-0 z-50 flex items-center justify-center bg-amber-500/95 px-4 py-2 pt-safe text-xs font-semibold text-slate-950 shadow-md backdrop-blur sm:text-sm"
       >
-        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-        <span>Sincronizando {syncPendingCount} ite{syncPendingCount !== 1 ? 'ns' : 'm'}...</span>
+        <WifiOff className="mr-2 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>Modo Offline — dados salvos localmente</span>
       </div>
     );
   }

@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import Dashboard, { normalizeImportedItem } from '../../src/pages/Dashboard';
-import { pullData, queueMutation, retryFailedOperations } from '../../src/lib/sync';
+import { db } from '../../src/lib/db';
+import { extractTextFromPDF } from '../../src/lib/pdf';
+import { extractEquipmentFromText } from '../../src/lib/gemini';
 
 vi.mock('../../src/lib/pdf', () => ({
   extractTextFromPDF: vi.fn(),
@@ -16,63 +18,20 @@ vi.mock('../../src/lib/gemini', () => ({
   },
 }));
 
-let remoteSearchData: any[] = [];
-vi.mock('../../src/lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn().mockResolvedValue({ data: { session: { user: { id: 'u1' } } } }),
-    },
-    from: vi.fn(() => ({
-      select: vi.fn(() => ({
-        ilike: vi.fn(() => ({
-          order: vi.fn(() => ({
-            limit: vi.fn().mockResolvedValue({ data: remoteSearchData, error: null }),
-          })),
-        })),
-      })),
-    })),
-  },
-}));
-
-let failedOpsCount = 0;
-let syncStatus = { isProcessing: false, pendingCount: 0 };
-vi.mock('dexie-react-hooks', () => ({
-  useLiveQuery: vi.fn((fn: Function) => {
-    if (fn.toString().includes('failed_operations.count')) return failedOpsCount;
-    return [
-      { id: '1', file_name: 'Análise 1', created_by_email: 'teste@email.com', created_at: '2026-03-21T10:00:00.000Z', analysis_items: [] },
-    ];
-  }),
-}));
-
-vi.mock('../../src/lib/sync', () => ({
-  pullData: vi.fn().mockResolvedValue({
-    loaded: 1,
-    hasMore: false,
-    nextBeforeCreatedAt: null,
-  }),
-  retryFailedOperations: vi.fn().mockResolvedValue(1),
-  subscribeSyncStatus: vi.fn((listener: any) => {
-    listener(syncStatus);
-    return vi.fn();
-  }),
-  queueMutation: vi.fn(),
-}));
-
 describe('DashboardPage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
-    failedOpsCount = 0;
-    syncStatus = { isProcessing: false, pendingCount: 0 };
-    remoteSearchData = [];
-    (pullData as any).mockResolvedValue({
-      loaded: 1,
-      hasMore: false,
-      nextBeforeCreatedAt: null,
+    await db.analyses.clear();
+    await db.analysis_items.clear();
+    await db.analyses.add({
+      id: '1',
+      file_name: 'Análise 1',
+      created_at: '2026-03-21T10:00:00.000Z',
+      updated_at: '2026-03-21T10:00:00.000Z',
     });
   });
 
-  it('lista análises do usuário com email do criador', async () => {
+  it('lista análises locais sem exigir login', async () => {
     render(
       <BrowserRouter>
         <Dashboard />
@@ -80,12 +39,10 @@ describe('DashboardPage', () => {
     );
 
     expect(await screen.findByText('Análise 1')).toBeInTheDocument();
-    expect(await screen.findByText('teste@email.com')).toBeInTheDocument();
-    expect(screen.queryByText('Total Análises')).not.toBeInTheDocument();
-    expect(screen.queryByText('Itens OK')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sair')).not.toBeInTheDocument();
   });
 
-  it('navega para AnalysisPage ao clicar', async () => {
+  it('navega para AnalysisDetail ao clicar', async () => {
     render(
       <BrowserRouter>
         <Dashboard />
@@ -96,7 +53,20 @@ describe('DashboardPage', () => {
     expect(link.closest('a')).toHaveAttribute('href', '/analysis/1');
   });
 
-  it('permite apagar uma análise existente', async () => {
+  it('permite apagar uma análise existente e seus itens vinculados', async () => {
+    await db.analysis_items.add({
+      id: 'item-1',
+      analysis_id: '1',
+      tag: 'T-01',
+      descricao: 'Monitor',
+      modelo: 'M-1',
+      patrimonio: 'P-1',
+      numero_serie: 'NS-1',
+      status: 'Pendente',
+      created_at: '2026-03-21T10:00:00.000Z',
+      updated_at: '2026-03-21T10:00:00.000Z',
+    });
+
     render(
       <BrowserRouter>
         <Dashboard />
@@ -107,13 +77,19 @@ describe('DashboardPage', () => {
     fireEvent.click(deleteButton);
     fireEvent.click(await screen.findByRole('button', { name: 'Confirmar exclusão' }));
 
-    await waitFor(() => {
-      expect(queueMutation).toHaveBeenCalledWith('DELETE', 'analyses', '1', expect.any(Object));
+    await waitFor(async () => {
+      expect(await db.analyses.get('1')).toBeUndefined();
+      expect(await db.analysis_items.where('analysis_id').equals('1').count()).toBe(0);
     });
   });
 
-  it('mostra aviso de alterações não sincronizadas e permite tentar novamente', async () => {
-    failedOpsCount = 2;
+  it('filtra análises localmente pela busca', async () => {
+    await db.analyses.add({
+      id: '2',
+      file_name: 'Relatório Bloco B',
+      created_at: '2026-03-21T11:00:00.000Z',
+      updated_at: '2026-03-21T11:00:00.000Z',
+    });
 
     render(
       <BrowserRouter>
@@ -121,36 +97,27 @@ describe('DashboardPage', () => {
       </BrowserRouter>
     );
 
-    expect(await screen.findByText(/2 alteração\(ões\) não foram sincronizadas/i)).toBeInTheDocument();
-    const retryButton = screen.getByRole('button', { name: 'Tentar novamente' });
-    fireEvent.click(retryButton);
+    expect(await screen.findByText('Relatório Bloco B')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('Buscar análise...'), { target: { value: 'Bloco B' } });
 
     await waitFor(() => {
-      expect(retryFailedOperations).toHaveBeenCalled();
+      expect(screen.getByText('Relatório Bloco B')).toBeInTheDocument();
+      expect(screen.queryByText('Análise 1')).not.toBeInTheDocument();
     });
   });
 
-  it('mostra indicador de sincronização quando processQueue está em execução', async () => {
-    syncStatus = { isProcessing: true, pendingCount: 3 };
-    render(
-      <BrowserRouter>
-        <Dashboard />
-      </BrowserRouter>
-    );
-
-    expect(await screen.findByTestId('syncing-indicator')).toHaveTextContent('Sincronizando 3 itens...');
-  });
-
-  it('aplica debounce e complementa busca local com resultado remoto quando online', async () => {
-    remoteSearchData = [
+  it('processa upload de PDF, extrai via IA e salva checklist localmente', async () => {
+    vi.mocked(extractTextFromPDF).mockResolvedValue('Texto extraído do PDF');
+    vi.mocked(extractEquipmentFromText).mockResolvedValue([
       {
-        id: '2',
-        file_name: 'Relatório Remoto',
-        created_at: '2026-03-21T11:00:00.000Z',
-        updated_at: '2026-03-21T11:00:00.000Z',
-        created_by_email: 'remoto@email.com',
+        tag: 'TAG-99',
+        descricao: 'Bomba de Infusão',
+        modelo: 'BI-10',
+        patrimonio: 'PAT-99',
+        numero_serie: 'NS-99',
+        status: 'Pendente',
       },
-    ];
+    ]);
 
     render(
       <BrowserRouter>
@@ -158,22 +125,34 @@ describe('DashboardPage', () => {
       </BrowserRouter>
     );
 
-    fireEvent.change(await screen.findByPlaceholderText('Buscar análise...'), { target: { value: 're' } });
-    await waitFor(() => {
-      expect(screen.getByText('Relatório Remoto')).toBeInTheDocument();
-    });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const pdfFile = new File(['%PDF-1.4'], 'ronda-uti.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+
+    await waitFor(async () => {
+      const analyses = await db.analyses.toArray();
+      expect(analyses.some((a) => a.file_name === 'Análise PDF - ronda-uti.pdf')).toBe(true);
+      const items = await db.analysis_items.toArray();
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        tag: 'TAG-99',
+        descricao: 'Bomba de Infusão',
+        status: 'Pendente',
+      });
+    }, { timeout: 3000 });
   });
 });
 
-
 it('normaliza importação mantendo patrimônio e número de série corretos', () => {
-  expect(normalizeImportedItem({
-    tag: 'T-01',
-    descricao: 'Equipamento',
-    modelo: 'M-01',
-    patrimonio: 'NS-123',
-    numero_serie: 'PAT-999',
-  })).toEqual({
+  expect(
+    normalizeImportedItem({
+      tag: 'T-01',
+      descricao: 'Equipamento',
+      modelo: 'M-01',
+      patrimonio: 'NS-123',
+      numero_serie: 'PAT-999',
+    })
+  ).toEqual({
     tag: 'T-01',
     descricao: 'Equipamento',
     modelo: 'M-01',
@@ -183,13 +162,15 @@ it('normaliza importação mantendo patrimônio e número de série corretos', (
 });
 
 it('normaliza importação decodificando entidades HTML', () => {
-  expect(normalizeImportedItem({
-    tag: 'INFUS&Atilde;O',
-    descricao: 'OTOSC&Oacute;PIO',
-    modelo: 'TERMOHIGR&Ocirc;METRO',
-    patrimonio: 'S&Eacute;RIE-02',
-    numero_serie: 'PATRIM&Ocirc;NIO-01',
-  })).toEqual({
+  expect(
+    normalizeImportedItem({
+      tag: 'INFUS&Atilde;O',
+      descricao: 'OTOSC&Oacute;PIO',
+      modelo: 'TERMOHIGR&Ocirc;METRO',
+      patrimonio: 'S&Eacute;RIE-02',
+      numero_serie: 'PATRIM&Ocirc;NIO-01',
+    })
+  ).toEqual({
     tag: 'INFUSÃO',
     descricao: 'OTOSCÓPIO',
     modelo: 'TERMOHIGRÔMETRO',
